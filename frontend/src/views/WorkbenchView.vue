@@ -37,7 +37,10 @@
       <button class="btn ghost" data-testid="reset" type="button" @click="resetFilters">重置条件</button>
     </form>
 
-    <div class="table-scroll"><table class="data-table">
+    <CoordChainDesk v-if="meta.key === 'transform'" :applied-keyword="appliedFilters['源坐标系'] ?? ''" />
+    <ControlSourcePanel v-else-if="meta.key === 'control'" :applied-keyword="appliedFilters['点号'] ?? ''" />
+
+    <div class="table-scroll"><table class="data-table" :class="{ 'compact-rows': meta.key === 'transform' || meta.key === 'control' }">
       <thead>
         <tr>
           <th v-for="column in meta.fields" :key="column">{{ column }}</th>
@@ -141,6 +144,8 @@ import {
 import type { EntryRow } from '@/data/types'
 import { executeAllFlows } from '@/domain/cross-module'
 import type { CrossModuleFlow } from '@/domain/cross-module'
+import CoordChainDesk from '@/components/CoordChainDesk.vue'
+import ControlSourcePanel from '@/components/ControlSourcePanel.vue'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -148,6 +153,8 @@ const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
 const filters = ref<Record<string, string>>({})
+/** 已点击「查询」后实际生效的筛选条件，供坐标转换 / 控制点专项面板联动 */
+const appliedFilters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
@@ -199,6 +206,7 @@ function toggleCrossModule() {
 
 function resetFilters() {
   filters.value = {}
+  appliedFilters.value = {}
   void reload()
 }
 
@@ -252,6 +260,7 @@ async function reload() {
     if (current !== requestNumber) return
     rows.value = payload.items
     total.value = payload.total
+    appliedFilters.value = { ...filters.value }
   } catch (error) {
     if (current === requestNumber) errorMessage.value = error instanceof Error ? error.message : '业务列表读取失败'
   }
@@ -259,3 +268,27 @@ async function reload() {
 
 onMounted(reload)
 </script>
+
+<style scoped>
+/* 坐标转换 / 控制点页：紧凑单行行高，使结果 1 条 ↔ 2 条切换时，
+   表格下方的分析入口等关联元素纵向位移不超过约一行（≤42px）。
+   长内容在 .table-scroll 内横向滚动，完整文本仍在 DOM 与专项面板中。 */
+.data-table.compact-rows th,
+.data-table.compact-rows td {
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+.data-table.compact-rows td {
+  white-space: nowrap;
+}
+.data-table.compact-rows .row-actions {
+  flex-wrap: nowrap;
+}
+.data-table.compact-rows .row-actions .link {
+  min-height: 0;
+  padding: 2px 6px;
+  line-height: 1.5;
+  font-size: 12px;
+  white-space: nowrap;
+}
+</style>

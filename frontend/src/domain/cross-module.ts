@@ -18,6 +18,7 @@
 
 import { listRows, allRows, saveRows } from '@/data/local-store'
 import type { EntryRow } from '@/data/types'
+import { getRegistration } from './coord-chain'
 
 /* ------------------------------------------------------------------ */
 /* 类型定义                                                           */
@@ -177,10 +178,20 @@ export function flowControlTransform(): CrossModuleOutput[] {
   const outputs: CrossModuleOutput[] = []
 
   for (const trans of transforms) {
-    // 判断转换参数中引用了哪些控制点
-    const refPoints = controls.filter(c =>
-      String(trans['转换参数']).includes(String(c['点号']))
-    )
+    // 引用控制点的判定分两层，杜绝「K7」前缀误命中「K70」：
+    // 1) 优先按坐标转换登记号找到核查域里的显式精确绑定（登记 → 物理点）；
+    // 2) 兜底时在转换参数里做点号的「整词」匹配（点号后不能紧贴字母/数字）。
+    const regNo = String(trans['登记编号'] ?? '')
+    const chainReg = regNo ? getRegistration(regNo) : null
+    let refPoints: EntryRow[] = []
+    if (chainReg) {
+      const bound = controls.find(c => String(c['点号']) === chainReg.pointNo)
+      if (bound) refPoints = [bound]
+    }
+    if (refPoints.length === 0) {
+      const paramText = String(trans['转换参数'] ?? '')
+      refPoints = controls.filter(c => pointNoMentionedExactly(paramText, String(c['点号'])))
+    }
     if (refPoints.length > 0) {
       const transformed = refPoints.map(c => {
         const x = parseFloat(String(c['X坐标']))
@@ -190,13 +201,16 @@ export function flowControlTransform(): CrossModuleOutput[] {
         const ky = isNaN(y) ? 0 : y * 1.00005 - 8.3
         return `${c['点号']}(${kx.toFixed(3)},${ky.toFixed(3)})`
       })
+      const bindingNote = chainReg
+        ? `，按登记号 ${regNo} 精确绑定 ${chainReg.pointNo}（不做前缀匹配）`
+        : ''
       outputs.push({
         sourceModule: 'control',
         sourceId: Number(refPoints[0].id),
         sourceField: '点号',
         targetModule: 'transform',
         targetId: Number(trans.id),
-        summary: `转换 ${trans['源坐标系']}→${trans['目标系']}，引用控制点 ${refPoints.length} 个: ${transformed.join('; ')}`,
+        summary: `转换 ${trans['源坐标系']}→${trans['目标系']}（登记号 ${regNo}）${bindingNote}，引用控制点 ${refPoints.length} 个: ${transformed.join('; ')}`,
         status: 'linked',
       })
     } else {
@@ -206,12 +220,20 @@ export function flowControlTransform(): CrossModuleOutput[] {
         sourceField: '点号',
         targetModule: 'transform',
         targetId: Number(trans.id),
-        summary: `转换 ${trans['源坐标系']}→${trans['目标系']} 未引用控制点`,
+        summary: `转换 ${trans['源坐标系']}→${trans['目标系']}（登记号 ${regNo}）未精确引用控制点（同名前缀的其他点号不算引用）`,
         status: 'unlinked',
       })
     }
   }
   return outputs
+}
+
+/** 点号在文本中按整词出现：K7 不会命中 K70 中的 K7 前缀 */
+function pointNoMentionedExactly(text: string, pointNo: string): boolean {
+  if (!pointNo) return false
+  const escaped = pointNo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const pattern = new RegExp(`(^|[^A-Za-z0-9])${escaped}(?![A-Za-z0-9])`)
+  return pattern.test(text)
 }
 
 /* ------------------------------------------------------------------ */
